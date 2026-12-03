@@ -64,7 +64,7 @@ export class Bucket<T> {
   async fetchPage(rules: Rules, page: number, limit: number, sort: string, count = true): Promise<Page<T>> {
     const json = await this.databucket.call(
       'POST',
-      `${this.path}/get?page=${page}&limit=${limit}&sort=${encodeURIComponent(sort)}${count ? '' : '&count=false'}`,
+      `${this.path}/get?page=${page}&limit=${limit}&sort=${encodeURIComponent(sort)}&count=${count}`,
       rules.toBody(),
     );
     // not counted (count=false): no 'total' and 'totalPages' in the response
@@ -97,7 +97,7 @@ export class Bucket<T> {
     if (forUser !== undefined) body.targetOwnerUsername = forUser;
     const json = await this.databucket.call(
       'POST',
-      `${this.path}/reserve?limit=${limit}&sort=${encodeURIComponent(sort)}${count ? '' : '&count=false'}`,
+      `${this.path}/reserve?limit=${limit}&sort=${encodeURIComponent(sort)}&count=${count}`,
       body,
     );
     // not counted (count=false): no 'available' in the response
