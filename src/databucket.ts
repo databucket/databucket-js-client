@@ -2,6 +2,10 @@ import { Bucket } from './bucket.js';
 import { DatabucketError, type JobsRun, type Project } from './model.js';
 
 export const API_VERSION_HEADER = 'Databucket-Api-Version';
+/** Sent by Databucket 4.3.0+ with the answers to a request with an API token: when the token expires. */
+export const TOKEN_EXPIRES_HEADER = 'Databucket-Token-Expires';
+/** A warning is given once when the API token expires within this many days. */
+const EXPIRY_WARNING_DAYS = 14;
 const API_VERSION = '2';
 const USER_AGENT = 'databucket-js-client/2';
 
@@ -17,8 +21,16 @@ export interface DatabucketOptions {
    * fetch a fresh token.
    */
   ssoToken?: () => string | Promise<string>;
-  /** A Databucket token you already have (no sign-in; it is not renewed). */
+  /**
+   * A Databucket token you already have (no sign-in; it is not renewed): an API token (`dbk_...`, Databucket 4.3.0+,
+   * made by an admin in Settings → Users → API tokens, valid up to a year) or a sign-in token.
+   */
   token?: string;
+  /**
+   * Called once when the API token expires within 14 days (default: `console.warn` with a message), so a new one is
+   * asked for in time.
+   */
+  onTokenExpiring?: (expiresAt: Date) => void;
   /** The project by id or by name (needed only when the user has several projects). */
   project?: number | string;
   /** Timeout of each request in milliseconds (default 30 000). */
@@ -58,6 +70,9 @@ export class Databucket {
   private currentToken: string | undefined;
   private signingIn: Promise<string> | undefined;
   private currentProject: Project | undefined;
+  private currentTokenExpiresAt: Date | undefined;
+  private expiryWarned = false;
+  private readonly onTokenExpiring: (expiresAt: Date) => void;
 
   constructor(options: DatabucketOptions) {
     if (!options?.url || !options.url.trim()) throw new TypeError('The Databucket url is empty');
@@ -69,6 +84,12 @@ export class Databucket {
     if (typeof options.project === 'number') this.projectId = options.project;
     else if (typeof options.project === 'string') this.projectName = options.project;
     this.currentToken = options.token;
+    this.onTokenExpiring =
+      options.onTokenExpiring ??
+      ((expiresAt) =>
+        console.warn(
+          `The Databucket API token expires at ${expiresAt.toISOString()}: ask an admin of the project for a new one (Settings > Users > API tokens)`,
+        ));
 
     if (options.username !== undefined || options.password !== undefined) {
       if (!options.username || options.password === undefined)
@@ -110,6 +131,14 @@ export class Databucket {
   async project(): Promise<Project | undefined> {
     await this.token();
     return this.currentProject;
+  }
+
+  /**
+   * When the API token expires, as the server tells it (Databucket 4.3.0+, header `Databucket-Token-Expires`);
+   * undefined before the first call and for a sign-in token.
+   */
+  tokenExpiresAt(): Date | undefined {
+    return this.currentTokenExpiresAt;
   }
 
   /** The current access token (signs in if needed). */
@@ -179,7 +208,14 @@ export class Databucket {
     };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await this.send(method, path, headers, body === undefined ? undefined : JSON.stringify(body));
+    this.readTokenExpiry(response.expires);
 
+    if (response.status === 401 && !this.signInFn)
+      throw new DatabucketError(
+        401,
+        `The token was refused: an API token expired or was revoked, or its user was disabled or left the project (${method} ${path.split('?')[0]})`,
+        response.text,
+      );
     if (response.status === 401 && retry && this.signInFn) {
       // the token expired: sign in again once
       if (this.currentToken === token) this.currentToken = undefined;
@@ -204,7 +240,23 @@ export class Databucket {
     return this.call('PUT', path, body);
   }
 
-  private async send(method: string, path: string, headers: Record<string, string>, body?: string): Promise<{ status: number; text: string }> {
+  private readTokenExpiry(value: string | null | undefined) {
+    if (!value) return;
+    const expiresAt = new Date(value);
+    if (Number.isNaN(expiresAt.getTime())) return;
+    this.currentTokenExpiresAt = expiresAt;
+    if (!this.expiryWarned && expiresAt.getTime() < Date.now() + EXPIRY_WARNING_DAYS * 24 * 60 * 60 * 1000) {
+      this.expiryWarned = true;
+      this.onTokenExpiring(expiresAt);
+    }
+  }
+
+  private async send(
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body?: string,
+  ): Promise<{ status: number; text: string; expires?: string | null }> {
     const url = this.baseUrl + path;
     const start = Date.now();
     try {
@@ -216,7 +268,7 @@ export class Databucket {
       });
       const text = await response.text();
       this.log(`${method} ${url} -> ${response.status} (${Date.now() - start} ms)`);
-      return { status: response.status, text };
+      return { status: response.status, text, expires: response.headers?.get?.(TOKEN_EXPIRES_HEADER) };
     } catch (e) {
       const reason = e instanceof Error ? (e.name === 'TimeoutError' ? `timeout after ${this.timeout} ms` : e.message) : String(e);
       throw new DatabucketError(0, `${method} ${url} failed: ${reason}`, undefined, { cause: e });

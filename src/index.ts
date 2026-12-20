@@ -1,4 +1,4 @@
-export { Databucket, API_VERSION_HEADER, type DatabucketOptions } from './databucket.js';
+export { Databucket, API_VERSION_HEADER, TOKEN_EXPIRES_HEADER, type DatabucketOptions } from './databucket.js';
 export { Bucket } from './bucket.js';
 export { Query, Reserve, HistorySearch } from './search.js';
 export { Rule, Operand, type JsonLogic } from './rule.js';

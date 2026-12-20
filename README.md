@@ -8,7 +8,7 @@ and remove test data from your automated tests (Playwright, Cypress tasks, Jest,
 - Node.js 20.19+, no dependencies (the built-in `fetch`), TypeScript types included
 - API version 2 of Databucket (3.13.0 or newer; history search and history for ROBOT accounts: 3.14.0)
 - Sign-in with a password or with a token of your identity provider (SSO robot accounts, Databucket 3.10.0+);
-  the token is renewed when it expires
+  the token is renewed when it expires; or an API token (Databucket 4.3.0+) - no password at all
 - Parallel tests never reserve the same row
 
 ```
@@ -172,13 +172,30 @@ new Databucket({
   url: 'https://databucket.example.com',
   username: 'tests-robot', password,           // POST /api/public/signin
   // or: ssoToken: () => fetchTokenFromIdp(),  // POST /api/public/sso/token-exchange (client credentials of a ROBOT)
-  // or: token: databucketToken,               // a token you already have (not renewed)
+  // or: token: process.env.DATABUCKET_TOKEN,  // an API token (dbk_..., 4.3.0+) or a token you already have (not renewed)
+  onTokenExpiring: (at) => notify(at),         // the API token ends within 14 days (default: console.warn)
   project: 15,                                 // or 'Acme Shop'
   timeout: 10_000,                             // per request, ms (default 30 000)
   fetch: myFetch,                              // e.g. with a proxy (undici ProxyAgent)
   logger: console.debug,                       // a line per request
 });
 ```
+
+## API tokens
+
+Databucket 4.3.0+: an admin of the project makes a token of your robot user in **Settings → Users → API tokens**,
+valid for up to a year, so the tests need no password:
+
+```ts
+const databucket = new Databucket({
+  url: 'https://databucket.example.com',
+  token: process.env.DATABUCKET_TOKEN,  // dbk_...; the token holds the project
+});
+```
+
+The client warns once (`console.warn`, or your `onTokenExpiring`) when the token expires within 14 days;
+`tokenExpiresAt()` tells when. A refused token (expired, revoked, the user disabled or out of the project) throws a
+`DatabucketError` with the status 401 that says so.
 
 ## Build
 
